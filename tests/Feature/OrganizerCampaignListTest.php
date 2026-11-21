@@ -10,6 +10,7 @@ use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
+use Filament\Actions\Testing\TestAction;
 use Livewire\Livewire;
 use App\Filament\Organizer\Resources\Raffles\Pages\ListRaffles;
 
@@ -131,6 +132,39 @@ class OrganizerCampaignListTest extends TestCase
         $this->assertDatabaseCount('customers', 0);
         $this->assertDatabaseCount('orders', 0);
         $this->assertDatabaseCount('raffle_events', 0);
+    }
+
+    public function test_editing_a_draft_is_limited_to_its_master_and_keeps_its_identity(): void
+    {
+        $own = $this->organizer('Alfa', 'alfa');
+        $other = $this->organizer('Beta', 'beta');
+        $draft = $this->raffle('Original', 'original', $own->id);
+        $foreign = $this->raffle('Outra', 'outra', $other->id);
+        $active = $this->raffle('Publicada', 'publicada', $own->id);
+        $active->update(['status' => 'active']);
+        $user = User::factory()->create(['role' => null, 'active' => true]);
+        $user->organizers()->attach($own, ['role' => 'master']);
+        $user->organizers()->attach($other, ['role' => 'manager']);
+        $this->actingAs($user);
+        Filament::setCurrentPanel('organizer');
+        Filament::setTenant($own);
+        Filament::bootCurrentPanel();
+
+        Livewire::test(ListRaffles::class)
+            ->assertCanNotSeeTableRecords([$foreign])
+            ->assertActionHidden(TestAction::make('editDraft')->table($active))
+            ->callAction(TestAction::make('editDraft')->table($draft), data: [
+                'title' => 'Atualizada', 'total_numbers' => 150, 'ticket_price' => '2,75',
+            ])->assertHasNoActionErrors();
+
+        $this->assertDatabaseHas('raffles', [
+            'id' => $draft->id, 'organizer_id' => $own->id, 'slug' => 'original',
+            'status' => 'draft', 'title' => 'Atualizada', 'total_numbers' => 150,
+            'ticket_price_cents' => 275,
+        ]);
+        Filament::setTenant($other);
+        Livewire::test(ListRaffles::class)
+            ->assertActionHidden(TestAction::make('editDraft')->table($foreign));
     }
 
     private function organizer(string $name, string $slug): Organizer
